@@ -18,6 +18,7 @@ from ..pipeline import FrameSource
 from ._helpers import PairedFrameSource, set_notify_sink, set_verbose
 from .argus import ArgusSource
 from .oakd import OakdSource, OakdStereoSource
+from .oden import OdenSource
 from .rtp_h264 import RtpH264Source
 from .synthetic import SyntheticSource, SyntheticStereoSource
 from .synthetic_scene import SyntheticSceneSource, is_scene_file, scene_file
@@ -31,6 +32,7 @@ __all__ = [
     "ArgusSource",
     "OakdSource",
     "OakdStereoSource",
+    "OdenSource",
     "PairedFrameSource",
     "RtpH264Source",
     "SyntheticSceneSource",
@@ -203,6 +205,30 @@ def build_local_camera(spec: dict) -> List[FrameSource]:
                 stereo=stereo,
             )
         ]
+    if kind == "oden":
+        # One Oden texture export per eye: ``share_path`` (left / mono) and
+        # ``share_path_right``, each the camera's width x height.
+        if stereo and "share_path_right" not in spec:
+            raise ValueError(
+                f"build_local_camera: oden camera {name!r} is stereo but has no "
+                "share_path_right (one Oden texture export per eye)"
+            )
+        width, height = int(spec["width"]), int(spec["height"])
+        left = OdenSource(
+            name=name,
+            share_path=spec.get("share_path", "/tmp/oden_0"),
+            width=width,
+            height=height,
+        )
+        if not stereo:
+            return [left]
+        right = OdenSource(
+            name=f"{name}_right",
+            share_path=spec["share_path_right"],
+            width=width,
+            height=height,
+        )
+        return [PairedFrameSource(name=name, left=left, right=right)]
     if kind == "zed":
         eyes = list(
             ZedSource.build(
@@ -226,7 +252,7 @@ def build_local_camera(spec: dict) -> List[FrameSource]:
         return eyes
     raise ValueError(
         f"build_local_camera: unknown camera type {kind!r} "
-        "(known: synthetic, v4l2, argus, oakd, zed, video)"
+        "(known: synthetic, v4l2, argus, oakd, zed, video, oden)"
     )
 
 
@@ -392,6 +418,8 @@ def _stereo_arguments(spec: dict) -> tuple:
             )
         require("width", "height")
         return kind, name, _oakd_stereo_arguments(spec, name, mode)
+    if kind == "oden":
+        refuse("an oden camera is not offered as a stereo camera yet")
     raise ValueError(
         f"camera {name!r}: unknown camera type {kind!r} "
         "(stereo cameras: zed, oakd, video, synthetic with a scene)"

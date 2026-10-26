@@ -379,6 +379,11 @@ The source kind is selected by the ``type`` field of each entry in the YAML ``ca
        ``camera``, looking along the site's -z axis with +y up. Needs Linux and the NVIDIA
        driver's EGL (``libEGL.so.1``). Local only, like the stereo pattern: ``camera_streamer``
        does not send it.
+   * - ``oden``
+     - Robot cameras carried to this workstation by Voysys Oden: an Oden Player here shares each
+       camera through a CUDA IPC Texture Export, read in GPU memory (NV12 → RGBA on the GPU).
+       ``share_path`` is the export's Share Path; ``stereo: true`` takes ``share_path_right`` for the
+       right eye. See :code-file:`configs/oden.yaml <examples/camera_viz/configs/oden.yaml>`.
 
 .. _camera-streaming-live-camera:
 
