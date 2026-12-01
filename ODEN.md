@@ -74,8 +74,8 @@ You need:
 - **Robot:** an NVIDIA Jetson (JetPack 5, 6 or 7) or an Ubuntu PC, with Docker.
 - **Workstation:** Ubuntu 24.04 with an NVIDIA GPU, the CUDA toolkit
   (`sudo apt install cuda-toolkit` from NVIDIA's repository) and Docker.
-- **An account on the Voysys US Portal:** [portal.us.voysys.dev](https://portal.us.voysys.dev)
-  (for registering the robot and installing Oden).
+- **An account on the Voysys US Portal:** [portal.us.voysys.dev](https://portal.us.voysys.dev).
+  **This guide requires the US Portal** — email `torkel@voysys.se` to be invited.
 
 Install Oden Streamer (which includes the OCP plugin) on the robot and OdenVR on
 the workstation from [portal.us.voysys.dev](https://portal.us.voysys.dev):
@@ -94,9 +94,9 @@ sudo apt-get update && sudo apt-get install -y oden-vr-us
 oden-vr-us --activate YOUR-ODENVR-KEY
 ```
 
-> Using the EU portal (`portal.voysys.dev`) instead? Install `fleet-streamer` and
-> `vr` via `https://releases.voysys.dev/install.sh` and use `oden-streamer` /
-> `oden-vr` in the commands below.
+> **Important:** You **must** use the US Portal ([portal.us.voysys.dev](https://portal.us.voysys.dev))
+> for this guide. If you do not have an account yet, email `torkel@voysys.se` to
+> be invited.
 
 Get this fork on both machines and start Oden with its two ready-made projects.
 The robot's project sends a test camera to the workstation on UDP port 47000, so
