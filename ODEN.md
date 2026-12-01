@@ -26,41 +26,7 @@ licensed; the rest of Isaac Capture keeps its own licences.
 
 Every process, port, socket, and required Docker flag at a glance:
 
-```mermaid
-flowchart TB
-    subgraph ROBOT["Robot (Jetson or Ubuntu PC)"]
-        subgraph R_HOST["Host OS"]
-            CAM["Cameras / GStreamer<br/>Argus, V4L2, RTSP, test"]
-            STR["oden-streamer-us --headless<br/>NVENC + OCP TCP 127.0.0.1:4000"]
-            CAM -->|"NVMM / RGBA"| STR
-        end
-        subgraph R_CONT["Docker (--net=host --ipc=host)"]
-            RB["robot_bridge<br/>ROS 2 LOCALHOST / ZMQ"]
-            CTRL["Robot controllers<br/>arms, hands, /joint_states"]
-            RB -->|"commands"| CTRL
-            CTRL -->|"/joint_states"| RB
-        end
-        STR <-->|"OCP TCP 127.0.0.1:4000"| RB
-    end
-
-    subgraph WS["Operator Workstation (Ubuntu 24.04 + NVIDIA GPU)"]
-        subgraph W_HOST["Host OS"]
-            VR["oden-vr-us --headless (90 Hz)<br/>NVDEC + OCP TCP 127.0.0.1:4001<br/>CUDA IPC export /tmp/oden_0"]
-            CV["camera_viz (type: oden)<br/>Host or Docker:<br/>--gpus all --ipc=host -v /tmp:/tmp"]
-            VR -->|"GPU CUDA IPC /tmp/oden_0"| CV
-        end
-        subgraph W_CONT["Docker (--net=host --ipc=host)"]
-            OB["operator_bridge<br/>ROS 2 LOCALHOST / ZMQ"]
-            TR["Isaac teleop_ros2<br/>XR headset or MCAP replay"]
-            TR -->|"/xr_teleop/*"| OB
-            OB -->|"/joint_states"| TR
-        end
-        VR <-->|"OCP TCP 127.0.0.1:4001"| OB
-    end
-
-    STR -->|"Oden link (UDP 47000)<br/>H.265 video + robot state"| VR
-    VR -->|"Oden link (UDP 47000)<br/>commands + video timestamp"| STR
-```
+![Runtime topology: Host OS processes (Oden Streamer, OdenVR, camera_viz) and Docker containers (robot_bridge, operator_bridge, Isaac teleop_ros2) with required ports, Unix sockets, and container flags](docs/oden/02-runtime-topology.png)
 
 > **Container rules of thumb:**
 > - **Both bridges need `--net=host`** because Oden's OCP plugin binds to `127.0.0.1` (`:4000` on the robot, `:4001` on the workstation).
