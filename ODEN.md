@@ -6,7 +6,8 @@ SPDX-License-Identifier: MIT
 # Isaac Teleop over Voysys Oden
 
 This fork of [Isaac Capture](https://github.com/NVIDIA/IsaacCapture) runs Isaac
-Teleop against a robot on another network, over Wi-Fi, 4G/5G or the internet. One
+Teleop against a robot on another network, over Wi-Fi, cellular (4G/5G), or
+Starlink. One
 [Voysys Oden](https://voysys.se) link carries the robot's cameras to the operator,
 the operator's commands to the robot, and the robot's state back.
 
@@ -127,6 +128,135 @@ to_operator:
 The [teleop_oden README](examples/teleop_oden/README.md) covers ZMQ, headsets and
 every setting.
 
+## Alternative: running Oden in Docker (including Jetson Argus cameras)
+
+Both `oden-streamer-us` and `oden-vr-us` can also run in GPU-enabled Docker
+containers instead of being installed directly on the host OS. The US Portal
+currently distributes apt packages rather than prebuilt images, so build a thin
+image on each machine using the apt credentials from [portal.us.voysys.dev](https://portal.us.voysys.dev)
+(`/etc/apt/auth.conf.d/oden-vr-us.conf` and `/etc/apt/keyrings/oden-vr-us.gpg`).
+
+### Robot (`oden-streamer-us` on Jetson, with Argus / MIPI CSI / GMSL2)
+
+Match the container's Ubuntu base and US Portal apt component to the host JetPack
+release (e.g. `ubuntu:22.04` + `stable jetpack6` for JetPack 6; `ubuntu:24.04` +
+`stable jetpack7` for JetPack 7):
+
+```dockerfile
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=all
+
+RUN printf '/usr/lib/aarch64-linux-gnu/nvidia\n/usr/lib/aarch64-linux-gnu/tegra\n/usr/lib/aarch64-linux-gnu/tegra-egl\n' \
+      > /etc/ld.so.conf.d/nvidia-tegra.conf && \
+    echo '/usr/local/cuda/lib64' > /etc/ld.so.conf.d/cuda.conf
+
+# libgles2 is required for libnvargus.so and nvarguscamerasrc inside a container
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates gnupg libgles2 \
+      gstreamer1.0-plugins-base gstreamer1.0-plugins-good && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY oden-vr-us.gpg /etc/apt/keyrings/oden-vr-us.gpg
+COPY oden-vr-us.conf /etc/apt/auth.conf.d/oden-vr-us.conf
+RUN chmod 600 /etc/apt/auth.conf.d/oden-vr-us.conf && \
+    echo 'deb [arch=arm64 signed-by=/etc/apt/keyrings/oden-vr-us.gpg] https://portal.us.voysys.dev/apt stable jetpack6' \
+      > /etc/apt/sources.list.d/oden-vr-us.list && \
+    apt-get update && apt-get install -y --no-install-recommends oden-streamer-us && \
+    rm -rf /var/lib/apt/lists/* /etc/apt/auth.conf.d/oden-vr-us.conf /etc/apt/sources.list.d/oden-vr-us.list
+
+ENTRYPOINT ["oden-streamer-us"]
+```
+
+First check the sensor ID and native mode of your Argus camera on the host:
+
+```bash
+gst-launch-1.0 nvarguscamerasrc sensor-id=0 num-buffers=2 ! fakesink
+```
+
+Update `pipeline` in `~/robot.vproj` to match the reported mode (e.g.
+`nvarguscamerasrc sensor-id=0 ! video/x-raw(memory:NVMM), width=2560, height=1984, framerate=30/1 ! nvvidconv ! video/x-raw, format=RGBA, width=1280, height=720`),
+then activate once and run:
+
+```bash
+mkdir -p ~/.config/oden-streamer
+# activate once (mount /run/udev so Oden can read the host disk serial)
+docker run --rm --runtime nvidia --net=host \
+  -v /run/udev:/run/udev:ro \
+  -v ~/.config/oden-streamer:/root/.config/oden \
+  oden-streamer-us --activate YOUR-VEHICLE-KEY
+
+# run headless with Argus camera access via host nvargus-daemon
+docker run --rm --runtime nvidia --net=host \
+  -v /etc/nv_tegra_release:/etc/nv_tegra_release:ro \
+  -v /tmp:/tmp \
+  -v /run/udev:/run/udev:ro \
+  -v ~/.config/oden-streamer:/root/.config/oden \
+  -v ~/robot.vproj:/project/robot.vproj:ro \
+  oden-streamer-us --headless --project /project/robot.vproj
+```
+
+> **Why each mount is required for Argus in Docker:**
+> - `-v /etc/nv_tegra_release:/etc/nv_tegra_release:ro` lets Oden pick the Argus ABI matching the host L4T release.
+> - `-v /tmp:/tmp` exposes `/tmp/argus_socket` to the host's `nvargus-daemon` (mount `/tmp`, not the socket file alone, so it survives daemon restarts).
+> - `libgles2` in the image provides `libGLESv2.so.2`, without which both `libnvargus.so` and GStreamer's `nvarguscamerasrc` fail to load.
+> - `-v /run/udev:/run/udev:ro` lets Oden's license check read the host disk serial inside the container.
+
+### Workstation (`oden-vr-us` on Ubuntu 24.04)
+
+Install `nvidia-container-toolkit` on the workstation and build the `oden-vr-us` image:
+
+```dockerfile
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=all
+
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates gnupg && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY oden-vr-us.gpg /etc/apt/keyrings/oden-vr-us.gpg
+COPY oden-vr-us.conf /etc/apt/auth.conf.d/oden-vr-us.conf
+RUN chmod 600 /etc/apt/auth.conf.d/oden-vr-us.conf && \
+    echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/oden-vr-us.gpg] https://portal.us.voysys.dev/apt stable main' \
+      > /etc/apt/sources.list.d/oden-vr-us.list && \
+    apt-get update && apt-get install -y --no-install-recommends oden-vr-us && \
+    rm -rf /var/lib/apt/lists/* /etc/apt/auth.conf.d/oden-vr-us.conf /etc/apt/sources.list.d/oden-vr-us.list
+
+ENTRYPOINT ["oden-vr-us"]
+```
+
+Enable OCP in `~/.config/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf`
+and run `oden-vr-us` as your host user so `/tmp/oden_0` is writable by `camera_viz`:
+
+```bash
+mkdir -p ~/.config/oden/OdenVR
+echo 'config : { disabled : false; };' > ~/.config/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf
+
+# activate once
+docker run --rm --user $(id -u):$(id -g) -e HOME=/home/oden \
+  --gpus all --net=host \
+  -v /run/udev:/run/udev:ro \
+  -v ~/.config/oden:/home/oden/.config/oden \
+  oden-vr-us --activate YOUR-ODENVR-KEY
+
+# run headless with NVIDIA EGL + CUDA IPC export on /tmp/oden_0
+docker run --rm --user $(id -u):$(id -g) -e HOME=/home/oden \
+  --gpus all --net=host --ipc=host \
+  -v /tmp:/tmp \
+  -v /run/udev:/run/udev:ro \
+  -v /usr/share/glvnd/egl_vendor.d/10_nvidia.json:/usr/share/glvnd/egl_vendor.d/10_nvidia.json:ro \
+  -v ~/.config/oden:/home/oden/.config/oden \
+  -v $PWD/examples/teleop_oden/oden/operator.vproj:/project/operator.vproj:ro \
+  oden-vr-us --headless --project /project/operator.vproj
+```
+
+> **Why each flag is required for `oden-vr-us` in Docker:**
+> - `-v /usr/share/glvnd/egl_vendor.d/10_nvidia.json:...:ro` is required for headless NVIDIA EGL inside Ubuntu 24.04 containers (without it, EGL falls back to Mesa `llvmpipe` software rendering and CUDA IPC export is unavailable).
+> - `--user $(id -u):$(id -g)` ensures `/tmp/oden_0` is owned by your user instead of `root`, so a non-root `camera_viz` on the host can connect.
+> - `--ipc=host -v /tmp:/tmp` shares the CUDA IPC socket and memory namespace with `camera_viz`.
+
 ## Verify step by step
 
 Check each layer before moving to the next — this isolates any setup issue in seconds:
@@ -171,6 +301,9 @@ Check each layer before moving to the next — this isolates any setup issue in 
 | `camera_viz` in Docker stops getting frames after OdenVR restarts | Single socket file `-v /tmp/oden_0:/tmp/oden_0` was mounted instead of the directory | Mount `-v /tmp:/tmp` along with `--gpus all --ipc=host` |
 | Robot stops taking commands when workstation monitor sleeps | OdenVR was started windowed instead of `--headless` | Run `oden-vr --headless --project ...` |
 | `teleop_ros2` Docker build fails on `VERSION` or `download_cloudxr_runtime_sdk.sh` | Built from a directory without `.git` (e.g. downloaded tarball) | Build from a full `git clone` checkout |
+| Containerized Oden fails activation with `/run/udev is missing` | Container cannot read the host disk serial | Mount `-v /run/udev:/run/udev:ro` |
+| Containerized `oden-streamer-us` logs `no element "nvarguscamerasrc"` or `Failed to load libnvargus.so: libGLESv2.so.2` | `libgles2` is missing from the Jetson container image (or `/etc/nv_tegra_release` / `/tmp` not mounted) | Install `libgles2` in the image and mount `-v /etc/nv_tegra_release:/etc/nv_tegra_release:ro -v /tmp:/tmp` |
+| Containerized `oden-vr-us --headless` falls back to Mesa `llvmpipe` or `camera_viz` sees no frames on `/tmp/oden_0` | Missing `10_nvidia.json` EGL vendor file, or `/tmp/oden_0` is owned by `root` (`0755`) | Mount `-v /usr/share/glvnd/egl_vendor.d/10_nvidia.json:/usr/share/glvnd/egl_vendor.d/10_nvidia.json:ro` and run with `--user $(id -u):$(id -g) -e HOME=/home/oden` |
 
 ## Safety
 
