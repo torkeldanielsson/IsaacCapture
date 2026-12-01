@@ -22,6 +22,51 @@ the operator's commands to the robot, and the robot's state back.
 Oden needs nothing beyond its nightly build. The additions in this fork are MIT
 licensed; the rest of Isaac Capture keeps its own licences.
 
+## Runtime topology (host vs. containers)
+
+Every process, port, socket, and required Docker flag at a glance:
+
+```mermaid
+flowchart TB
+    subgraph ROBOT["Robot (Jetson or Ubuntu PC)"]
+        subgraph R_HOST["Host OS"]
+            CAM["Cameras / GStreamer<br/>Argus, V4L2, RTSP, test"]
+            STR["oden-streamer --headless<br/>NVENC + OCP TCP 127.0.0.1:4000"]
+            CAM -->|"NVMM / RGBA"| STR
+        end
+        subgraph R_CONT["Docker (--net=host --ipc=host)"]
+            RB["robot_bridge<br/>ROS 2 LOCALHOST / ZMQ"]
+            CTRL["Robot controllers<br/>arms, hands, /joint_states"]
+            RB -->|"commands"| CTRL
+            CTRL -->|"/joint_states"| RB
+        end
+        STR <-->|"OCP TCP 127.0.0.1:4000"| RB
+    end
+
+    subgraph WS["Operator Workstation (Ubuntu 24.04 + NVIDIA GPU)"]
+        subgraph W_HOST["Host OS"]
+            VR["oden-vr --headless (90 Hz)<br/>NVDEC + OCP TCP 127.0.0.1:4001<br/>CUDA IPC export /tmp/oden_0"]
+            CV["camera_viz (type: oden)<br/>Host or Docker:<br/>--gpus all --ipc=host -v /tmp:/tmp"]
+            VR -->|"GPU CUDA IPC /tmp/oden_0"| CV
+        end
+        subgraph W_CONT["Docker (--net=host --ipc=host)"]
+            OB["operator_bridge<br/>ROS 2 LOCALHOST / ZMQ"]
+            TR["Isaac teleop_ros2<br/>XR headset or MCAP replay"]
+            TR -->|"/xr_teleop/*"| OB
+            OB -->|"/joint_states"| TR
+        end
+        VR <-->|"OCP TCP 127.0.0.1:4001"| OB
+    end
+
+    STR -->|"Oden link (UDP 47000)<br/>H.265 video + robot state"| VR
+    VR -->|"Oden link (UDP 47000)<br/>commands + video timestamp"| STR
+```
+
+> **Container rules of thumb:**
+> - **Both bridges need `--net=host`** because Oden's OCP plugin binds to `127.0.0.1` (`:4000` on the robot, `:4001` on the workstation).
+> - **Both ROS 2 containers need `--ipc=host`** when using default FastDDS (without it, FastDDS shared memory silently drops 100 % of messages). Alternatively, pass `-e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` or `-e FASTDDS_BUILTIN_TRANSPORTS=UDPv4` to both containers.
+> - **If `camera_viz` runs in a container** while OdenVR runs on the host, pass `--gpus all --ipc=host -v /tmp:/tmp` (mount `/tmp`, not `/tmp/oden_0`, so reconnects survive OdenVR restarts).
+
 ## Getting started
 
 You need:
@@ -44,6 +89,12 @@ oden-streamer --activate YOUR-STREAMER-KEY
 curl -fsSL https://releases.voysys.dev/install.sh | sh -s -- vr --nightly latest
 oden-vr --activate YOUR-ODENVR-KEY
 ```
+
+> **Using the US Portal (`portal.us.voysys.dev`)?** Use the portal's one-line
+> vehicle activation command on the robot (installs `oden-streamer-us`, which
+> already includes `libocp.so`) and `oden-vr-us` on the workstation. If you run
+> `oden-streamer-us --headless --project ~/robot.vproj` manually, stop its
+> background service first: `sudo systemctl stop oden-streamer-us`.
 
 Get this fork on both machines and start Oden with its two ready-made projects.
 The robot's project sends a test camera to the workstation on UDP port 47000, so
@@ -105,6 +156,51 @@ to_operator:
 
 The [teleop_oden README](examples/teleop_oden/README.md) covers ZMQ, headsets and
 every setting.
+
+## Verify step by step
+
+Check each layer before moving to the next — this isolates any setup issue in seconds:
+
+1. **Robot Oden Streamer + OCP** (on the robot):
+   ```bash
+   ss -tlnp | grep 4000
+   ```
+   Expect `127.0.0.1:4000` listening (`Oden Streamer`).
+2. **Workstation OdenVR + OCP + CUDA IPC export** (on the workstation):
+   ```bash
+   ss -tlnp | grep 4001 && ls -l /tmp/oden_0
+   ```
+   Expect `127.0.0.1:4001` listening (`OdenVR`), `/tmp/oden_0` socket present, and `Video: first picture from NVDEC` in OdenVR's log.
+3. **Video in `camera_viz`** (on the workstation):
+   Run `camera_viz.sh run examples/camera_viz/configs/oden.yaml --mode window`.
+   Expect `[oden] /tmp/oden_0: 1280x720 NV12`, `[oden] streaming`, and `missed 0`.
+4. **10-second ROS 2 bridge smoke test** (before building the 4 GB `teleop_ros2` image):
+   - In `robot_bridge` logs, expect `connected to OCP at 127.0.0.1:4000`, `OCP fault cleared`, and `peer bridge session <id>`.
+   - In `operator_bridge` logs, expect `connected to OCP at 127.0.0.1:4001`, `sending to OCP vehicle '...'`, and `peer bridge session <id>`.
+   - Publish one `/xr_teleop/ee_poses` message on the workstation and echo it on the robot:
+     ```bash
+     # robot
+     docker run --rm --net=host --ipc=host -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+       teleop_oden ros2 topic echo --once /xr_teleop/ee_poses
+     # workstation
+     docker run --rm --net=host --ipc=host -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+       teleop_oden ros2 topic pub --rate 10 /xr_teleop/ee_poses \
+       teleop_ros2_interfaces/msg/NamedPoseArray \
+       "{name: ['right_hand'], pose: [{position: {x: 0.5, y: -0.25, z: 1.0}, orientation: {w: 1.0}}], is_valid: [true]}"
+     ```
+   - Inspect live rates, latency, faults, and bandwidth anytime with `-p stats_file:=/tmp/stats.jsonl` or `ros2 topic echo /oden_teleop/status`.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `Another Oden Streamer instance is running` | `oden-streamer-us.service` (or `oden-streamer.service`) is already active | `sudo systemctl stop oden-streamer-us` (or `oden-streamer`) before running manually |
+| Port `4001` not listening on workstation | OCP plugin is still disabled, or config was written to `/var/lib/oden/OdenVR/` instead of user dir | Write `config : { disabled : false; };` to `~/.config/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf` (use `/var/lib/oden/OdenVR/` only when running as root) |
+| Bridges connect to OCP, `OCP fault cleared`, but **0 ROS 2 messages** cross | One container is missing `--ipc=host` (FastDDS `/dev/shm` silently drops messages across IPC namespaces) | Pass `--net=host --ipc=host` to **both** `teleop_ros2` and `teleop_oden`, or pass `-e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` to both |
+| `teleop_ros2` uses CycloneDDS (`rmw_cyclonedds_cpp`) | RMW mismatch with bridge | Pass `-e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` to both (`teleop_oden` ships `rmw_cyclonedds_cpp`) |
+| `camera_viz` in Docker stops getting frames after OdenVR restarts | Single socket file `-v /tmp/oden_0:/tmp/oden_0` was mounted instead of the directory | Mount `-v /tmp:/tmp` along with `--gpus all --ipc=host` |
+| Robot stops taking commands when workstation monitor sleeps | OdenVR was started windowed instead of `--headless` | Run `oden-vr --headless --project ...` |
+| `teleop_ros2` Docker build fails on `VERSION` or `download_cloudxr_runtime_sdk.sh` | Built from a directory without `.git` (e.g. downloaded tarball) | Build from a full `git clone` checkout |
 
 ## Safety
 
