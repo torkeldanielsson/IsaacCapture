@@ -57,7 +57,8 @@ git clone -b oden https://github.com/torkeldanielsson/IsaacCapture.git && cd Isa
 sed 's/OPERATOR_IP/192.168.1.20/' examples/teleop_oden/oden/robot.vproj > ~/robot.vproj
 oden-streamer --headless --project ~/robot.vproj
 # workstation
-echo 'config : { disabled : false; };' > /var/lib/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf
+mkdir -p ~/.config/oden/OdenVR
+echo 'config : { disabled : false; };' > ~/.config/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf
 oden-vr --headless --project $PWD/examples/teleop_oden/oden/operator.vproj
 ```
 

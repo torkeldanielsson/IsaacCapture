@@ -112,7 +112,8 @@ application. The `oden-vr` and `oden-fleet-streamer` packages ship it; with plai
 `oden-streamer`, copy it from `oden-fleet-streamer` of the same version. The
 Streamer starts with OCP on, the Player with OCP off: tick the *Oden Control
 Pipeline* plugin in OdenVR, or set `disabled : false;` in
-`/var/lib/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf`.
+`~/.config/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf` (or
+`/var/lib/oden/OdenVR/...` if running as root).
 
 Start the Streamer and OdenVR with the projects in [`oden/`](oden), as in
 [Oden projects](#oden-projects).
@@ -143,7 +144,13 @@ To carry other topics, mount a config of your own (`-v $PWD/my.yaml:/my.yaml`,
 `-p config:=/my.yaml`).
 
 Start `teleop_ros2` with the same discovery setting, or its topics reach the robot
-directly over the network, past the robot's checks.
+directly over the network, past the robot's checks. Both `teleop_ros2` and the
+bridge container must pass `--net=host --ipc=host` (OCP binds to `127.0.0.1`, and
+FastDDS shared-memory transport silently drops messages across containers without
+`--ipc=host`; alternatively pass `-e FASTDDS_BUILTIN_TRANSPORTS=UDPv4` or
+`-e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` to both). If `camera_viz` also runs in
+a container while OdenVR runs on the host, pass `--gpus all --ipc=host -v /tmp:/tmp`
+so CUDA IPC can open `/tmp/oden_0` and reconnect after OdenVR restarts.
 
 ### Oden projects
 
@@ -158,7 +165,8 @@ address in a copy of the project; on the workstation, turn on OCP:
 sed 's/OPERATOR_IP/192.168.1.20/' examples/teleop_oden/oden/robot.vproj > ~/robot.vproj
 oden-streamer --headless --project ~/robot.vproj
 # workstation
-echo 'config : { disabled : false; };' > /var/lib/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf
+mkdir -p ~/.config/oden/OdenVR
+echo 'config : { disabled : false; };' > ~/.config/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf
 oden-vr --headless --project $PWD/examples/teleop_oden/oden/operator.vproj
 ```
 
