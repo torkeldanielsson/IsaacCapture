@@ -31,7 +31,7 @@ flowchart TB
     subgraph ROBOT["Robot (Jetson or Ubuntu PC)"]
         subgraph R_HOST["Host OS"]
             CAM["Cameras / GStreamer<br/>Argus, V4L2, RTSP, test"]
-            STR["oden-streamer --headless<br/>NVENC + OCP TCP 127.0.0.1:4000"]
+            STR["oden-streamer-us --headless<br/>NVENC + OCP TCP 127.0.0.1:4000"]
             CAM -->|"NVMM / RGBA"| STR
         end
         subgraph R_CONT["Docker (--net=host --ipc=host)"]
@@ -45,7 +45,7 @@ flowchart TB
 
     subgraph WS["Operator Workstation (Ubuntu 24.04 + NVIDIA GPU)"]
         subgraph W_HOST["Host OS"]
-            VR["oden-vr --headless (90 Hz)<br/>NVDEC + OCP TCP 127.0.0.1:4001<br/>CUDA IPC export /tmp/oden_0"]
+            VR["oden-vr-us --headless (90 Hz)<br/>NVDEC + OCP TCP 127.0.0.1:4001<br/>CUDA IPC export /tmp/oden_0"]
             CV["camera_viz (type: oden)<br/>Host or Docker:<br/>--gpus all --ipc=host -v /tmp:/tmp"]
             VR -->|"GPU CUDA IPC /tmp/oden_0"| CV
         end
@@ -71,46 +71,50 @@ flowchart TB
 
 You need:
 
-- **Robot:** an NVIDIA Jetson or an Ubuntu PC, with Docker.
+- **Robot:** an NVIDIA Jetson (JetPack 5, 6 or 7) or an Ubuntu PC, with Docker.
 - **Workstation:** Ubuntu 24.04 with an NVIDIA GPU, the CUDA toolkit
   (`sudo apt install cuda-toolkit` from NVIDIA's repository) and Docker.
-- **An Oden licence for each machine.** Get them with Voysys Free:
-  [sign up](https://portal.voysys.dev/signup).
+- **An account on the Voysys US Portal:** [portal.us.voysys.dev](https://portal.us.voysys.dev)
+  (for registering the robot and installing Oden).
 
-Install the Oden Fleet Streamer (the Streamer with the OCP plugin) on the robot and
-OdenVR on the workstation. The Fleet Streamer also connects to Voysys Fleet, where
-the operators of your Fleet organisation can see the robot.
+Install Oden Streamer (which includes the OCP plugin) on the robot and OdenVR on
+the workstation from [portal.us.voysys.dev](https://portal.us.voysys.dev):
+
+1. **Robot (`oden-streamer-us`):** In the portal, open **Vehicles → Add vehicle**
+   (or `POST /api/v1/vehicles`) and run the generated one-line activation command
+   on the robot. It configures the apt repository, installs `oden-streamer-us`
+   (including `libocp.so`), and activates the robot's licence.
+2. **Workstation (`oden-vr-us`):** In the portal, open **Downloads → Create setup line**
+   and run it on the workstation to configure the apt repository, then install and
+   activate OdenVR with an operator licence from **Licenses** (or `POST /api/v1/licenses`):
 
 ```bash
-# robot
-curl -fsSL https://releases.voysys.dev/install.sh | sh -s -- fleet-streamer --install-service false --nightly latest
-oden-streamer --activate YOUR-STREAMER-KEY
 # workstation
-curl -fsSL https://releases.voysys.dev/install.sh | sh -s -- vr --nightly latest
-oden-vr --activate YOUR-ODENVR-KEY
+sudo apt-get update && sudo apt-get install -y oden-vr-us
+oden-vr-us --activate YOUR-ODENVR-KEY
 ```
 
-> **Using the US Portal (`portal.us.voysys.dev`)?** Use the portal's one-line
-> vehicle activation command on the robot (installs `oden-streamer-us`, which
-> already includes `libocp.so`) and `oden-vr-us` on the workstation. If you run
-> `oden-streamer-us --headless --project ~/robot.vproj` manually, stop its
-> background service first: `sudo systemctl stop oden-streamer-us`.
+> Using the EU portal (`portal.voysys.dev`) instead? Install `fleet-streamer` and
+> `vr` via `https://releases.voysys.dev/install.sh` and use `oden-streamer` /
+> `oden-vr` in the commands below.
 
 Get this fork on both machines and start Oden with its two ready-made projects.
 The robot's project sends a test camera to the workstation on UDP port 47000, so
-the workstation needs an address the robot can reach, with that port open. On the
-workstation, one line turns on OCP, and the project receives the camera, shares it
-with camera_viz and runs OdenVR at 90 Hz:
+the workstation needs an address the robot can reach, with that port open. Stop
+the robot's background `oden-streamer-us` service before running a project file
+manually; on the workstation, one line turns on OCP, and the project receives the
+camera, shares it with camera_viz and runs OdenVR at 90 Hz:
 
 ```bash
 git clone -b oden https://github.com/torkeldanielsson/IsaacCapture.git && cd IsaacCapture
 # robot, with the workstation's address
+sudo systemctl stop oden-streamer-us
 sed 's/OPERATOR_IP/192.168.1.20/' examples/teleop_oden/oden/robot.vproj > ~/robot.vproj
-oden-streamer --headless --project ~/robot.vproj
+oden-streamer-us --headless --project ~/robot.vproj
 # workstation
 mkdir -p ~/.config/oden/OdenVR
 echo 'config : { disabled : false; };' > ~/.config/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf
-oden-vr --headless --project $PWD/examples/teleop_oden/oden/operator.vproj
+oden-vr-us --headless --project $PWD/examples/teleop_oden/oden/operator.vproj
 ```
 
 Both run without a window. A windowed OdenVR follows the screen: when the screen
