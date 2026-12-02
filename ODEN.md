@@ -42,70 +42,101 @@ You need:
 - **Workstation:** Ubuntu 24.04 with an NVIDIA GPU, the CUDA toolkit
   (`sudo apt install cuda-toolkit` from NVIDIA's repository) and Docker.
 - **An account on the Voysys US Portal:** [portal.us.voysys.dev](https://portal.us.voysys.dev).
-  **This guide requires the US Portal** — email `torkel@voysys.se` to be invited.
 
-Install Oden Streamer (which includes the OCP plugin) on the robot and OdenVR on
-the workstation from [portal.us.voysys.dev](https://portal.us.voysys.dev):
+> **Important:** You **must** use the US Portal ([portal.us.voysys.dev](https://portal.us.voysys.dev))
+> for this guide. If you do not have an account yet, email `torkel@voysys.se` to
+> be invited. If a button below is missing after opening the portal, click
+> **Sign in again** first.
 
-1. **Robot (`oden-streamer-us`):** In the portal, open **Vehicles → Add vehicle**
-   (or `POST /api/v1/vehicles`) and run the generated one-line activation command
-   on the robot. It configures the apt repository, installs `oden-streamer-us`
-   (including `libocp.so`), and activates the robot's licence.
-2. **Workstation (`oden-vr-us`):** In the portal, open **Downloads → Create setup line**
-   and run it on the workstation to configure the apt repository, then install and
-   activate OdenVR with an operator licence from **Licenses** (or `POST /api/v1/licenses`):
+### Step 1 — Robot: install, activate, and start Oden Streamer
+
+1. In [portal.us.voysys.dev](https://portal.us.voysys.dev), open **Vehicles → Register a vehicle**
+   (or `POST /api/v1/vehicles`) and run the generated `sudo sh -c ...` one-line
+   activation command on the robot.
+   - It configures the apt repository, installs `oden-streamer-us` (including
+     `libocp.so`), and activates the robot's license under `/root/.config/oden/`.
+   - If the script prints `Failed to restart oden-streamer-us.service: Unit oden-streamer-us.service not found`
+     after `Activated successfully`, ignore it — activation succeeded.
+2. Clone this fork, substitute your workstation's IP, stop any already-running
+   streamer, and start Oden Streamer headless **with `sudo`** (so it uses the
+   `/root/.config/oden/` license written by step 1):
+
+```bash
+# robot
+git clone -b oden https://github.com/torkeldanielsson/IsaacCapture.git && cd IsaacCapture
+
+OPERATOR_IP=192.168.1.20   # replace with your workstation's IP (reachable on UDP 47000)
+sed "s/OPERATOR_IP/$OPERATOR_IP/" examples/teleop_oden/oden/robot.vproj > ~/robot.vproj
+
+sudo systemctl stop oden-streamer-us 2>/dev/null || true
+sudo pkill -f oden-streamer-us 2>/dev/null || true
+sudo oden-streamer-us --headless --project ~/robot.vproj
+```
+
+### Step 2 — Workstation: install, activate, and start OdenVR
+
+1. In [portal.us.voysys.dev](https://portal.us.voysys.dev), open **Downloads → Create setup line**
+   (if **Create setup line** is not shown, click **Sign in again** first) and run
+   the generated setup command on the workstation to configure the apt repository.
+2. In **Licenses** (or `POST /api/v1/licenses`), create or copy an **OdenVR**
+   operator license key — **not** a Vehicle / Oden Streamer key.
+3. Install `oden-vr-us`, activate it (add `--force` if replacing an older key on
+   this machine), enable the OCP plugin, stop any running OdenVR window/process,
+   and start OdenVR headless:
 
 ```bash
 # workstation
 sudo apt-get update && sudo apt-get install -y oden-vr-us
-oden-vr-us --activate YOUR-ODENVR-KEY
-```
+oden-vr-us --activate YOUR-ODENVR-KEY   # add --force if replacing an existing key
 
-> **Important:** You **must** use the US Portal ([portal.us.voysys.dev](https://portal.us.voysys.dev))
-> for this guide. If you do not have an account yet, email `torkel@voysys.se` to
-> be invited.
-
-Get this fork on both machines and start Oden with its two ready-made projects.
-The robot's project sends a test camera to the workstation on UDP port 47000, so
-the workstation needs an address the robot can reach, with that port open. Stop
-the robot's background `oden-streamer-us` service before running a project file
-manually; on the workstation, one line turns on OCP, and the project receives the
-camera, shares it with camera_viz and runs OdenVR at 90 Hz:
-
-```bash
 git clone -b oden https://github.com/torkeldanielsson/IsaacCapture.git && cd IsaacCapture
-# robot, with the workstation's address
-sudo systemctl stop oden-streamer-us
-sed 's/OPERATOR_IP/192.168.1.20/' examples/teleop_oden/oden/robot.vproj > ~/robot.vproj
-oden-streamer-us --headless --project ~/robot.vproj
-# workstation
 mkdir -p ~/.config/oden/OdenVR
 echo 'config : { disabled : false; };' > ~/.config/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf
-oden-vr-us --headless --project $PWD/examples/teleop_oden/oden/operator.vproj
+
+pkill -x OdenVR 2>/dev/null || true
+oden-vr-us --headless --project "$PWD/examples/teleop_oden/oden/operator.vproj"
 ```
 
-Both run without a window. A windowed OdenVR follows the screen: when the screen
-blanks, it slows to about one frame a second, and the robot stops taking commands.
-For real cameras, more cameras or more links, see
+Both Oden processes run without a window. A windowed OdenVR follows the screen:
+when the screen blanks, it slows to about one frame a second, and the robot stops
+taking commands. For real cameras, more cameras, or more links, see
 [Oden projects](examples/teleop_oden/README.md#oden-projects).
 
-Then show the camera in camera_viz. The first setup builds Isaac Capture from the
-checkout, with Isaac's build dependencies:
+### Step 3 — Workstation: view the camera in `camera_viz`
+
+From the `IsaacCapture` checkout on the workstation (first run builds Isaac Capture
+from source):
 
 ```bash
+# workstation
 examples/camera_viz/camera_viz.sh setup --build-from-source
 examples/camera_viz/camera_viz.sh run examples/camera_viz/configs/oden.yaml --mode window
 ```
 
 ![camera_viz showing a test camera from an Oden Streamer, read from OdenVR's GPU texture export](docs/oden/07-camera-viz-window.png)
 
-For commands, start the bridges from the same checkout, on both machines:
+### Step 4 — Both machines: start the ROS 2 bridges
+
+Build the `teleop_oden` image from the `IsaacCapture` checkout on **both** machines
+(on a Jetson whose kernel lacks iptables' `raw` table, add `--network=host`):
 
 ```bash
 docker build -f examples/teleop_oden/Dockerfile -t teleop_oden .
-# on the robot; on the workstation, the same with operator_bridge
+```
+
+Then start `robot_bridge` on the robot and `operator_bridge` on the workstation:
+
+```bash
+# robot
 docker run --rm --net=host --ipc=host -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
   teleop_oden python3 -m isaaccapture_examples.teleop_oden.robot_bridge \
+  --ros-args -p config:=/opt/teleop_oden/config/teleop_ros2.yaml
+```
+
+```bash
+# workstation
+docker run --rm --net=host --ipc=host -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+  teleop_oden python3 -m isaaccapture_examples.teleop_oden.operator_bridge \
   --ros-args -p config:=/opt/teleop_oden/config/teleop_ros2.yaml
 ```
 
@@ -128,7 +159,8 @@ to_operator:
 The [teleop_oden README](examples/teleop_oden/README.md) covers ZMQ, headsets and
 every setting.
 
-## Alternative: running Oden in Docker (including Jetson Argus cameras)
+<details>
+<summary><strong>Alternative: running Oden in Docker (including Jetson Argus cameras)</strong></summary>
 
 Both `oden-streamer-us` and `oden-vr-us` can also run in GPU-enabled Docker
 containers instead of being installed directly on the host OS. The US Portal
@@ -257,6 +289,8 @@ docker run --rm --user $(id -u):$(id -g) -e HOME=/home/oden \
 > - `--user $(id -u):$(id -g)` ensures `/tmp/oden_0` is owned by your user instead of `root`, so a non-root `camera_viz` on the host can connect.
 > - `--ipc=host -v /tmp:/tmp` shares the CUDA IPC socket and memory namespace with `camera_viz`.
 
+</details>
+
 ## Verify step by step
 
 Check each layer before moving to the next — this isolates any setup issue in seconds:
@@ -294,7 +328,11 @@ Check each layer before moving to the next — this isolates any setup issue in 
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `Another Oden Streamer instance is running` | `oden-streamer-us.service` (or `oden-streamer.service`) is already active | `sudo systemctl stop oden-streamer-us` (or `oden-streamer`) before running manually |
+| `Activation error: LicenseKeyNotFound` or `License data is not signed with this build's license key (us)` on robot | Activation script ran with `sudo` (writing `/root/.config/oden/`), then `oden-streamer-us` was started without `sudo` (reading `~/.config/oden/`, or hitting an older EU license) | Run `sudo oden-streamer-us --headless --project ~/robot.vproj` |
+| `License key not valid for this application` on workstation | Used a Vehicle (`Oden Streamer`) license key on `oden-vr-us` | Create or select an **OdenVR** license in **Licenses**, and pass `--force` if replacing an existing key |
+| `Failed to bind ... 127.0.0.1:4000`, `127.0.0.1:4001`, or `[::]:47000: Address already in use` | Another Oden Streamer or OdenVR instance is already running | Stop it first (`sudo pkill -f oden-streamer-us` on robot, `pkill -x OdenVR` on workstation) |
+| `Failed to resolve destination address: OPERATOR_IP` | The `OPERATOR_IP` placeholder in `~/robot.vproj` was not replaced | Set `OPERATOR_IP=<workstation-ip>` and re-run `sed "s/OPERATOR_IP/$OPERATOR_IP/" examples/teleop_oden/oden/robot.vproj > ~/robot.vproj` |
+| `Another Oden Streamer instance is running` | `oden-streamer-us.service` (or `oden-streamer.service`) is already active | `sudo systemctl stop oden-streamer-us 2>/dev/null; sudo pkill -f oden-streamer-us` before running manually |
 | Port `4001` not listening on workstation | OCP plugin is still disabled, or config was written to `/var/lib/oden/OdenVR/` instead of user dir | Write `config : { disabled : false; };` to `~/.config/oden/OdenVR/libocp_2de7c4c4-8cb6-48f1-a59d-bc3007d9df22.conf` (use `/var/lib/oden/OdenVR/` only when running as root) |
 | Bridges connect to OCP, `OCP fault cleared`, but **0 ROS 2 messages** cross | One container is missing `--ipc=host` (FastDDS `/dev/shm` silently drops messages across IPC namespaces) | Pass `--net=host --ipc=host` to **both** `teleop_ros2` and `teleop_oden`, or pass `-e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` to both |
 | `teleop_ros2` uses CycloneDDS (`rmw_cyclonedds_cpp`) | RMW mismatch with bridge | Pass `-e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` to both (`teleop_oden` ships `rmw_cyclonedds_cpp`) |
